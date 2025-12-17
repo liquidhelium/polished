@@ -62,3 +62,29 @@ class LQAClient:
                 },
                 "usage": {"total_tokens": 0}
             }
+
+    def list_models(self):
+        """
+        Fetches the list of available models from the API.
+        """
+        try:
+            models = self.client.models.list()
+            return [model.id for model in models.data]
+        except Exception as e:
+            raise Exception(f"Failed to fetch models: {str(e)}")
+
+    def test_connection(self):
+        """
+        Tests the connection to the API by sending a minimal request.
+        """
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "user", "content": "Hi"}
+                ],
+                max_tokens=5
+            )
+            return True, "Connection successful!"
+        except Exception as e:
+            return False, str(e)

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                                QPlainTextEdit, QPushButton, QLabel, QFileDialog, QSplitter, 
                                QMessageBox, QDialog, QLineEdit, QFormLayout, QProgressBar, 
                                QTextBrowser, QFrame, QMenuBar, QMenu, QStatusBar, QScrollArea, QSizePolicy,
-                               QSpinBox, QGridLayout, QCheckBox, QStackedWidget, QTextEdit)
+                               QSpinBox, QGridLayout, QCheckBox, QStackedWidget, QTextEdit, QComboBox)
 from PySide6.QtCore import Qt, QThread, Signal, QSettings, QSize, QTimer
 from PySide6.QtGui import QFont, QAction, QIcon, QColor, QPalette
 
@@ -38,6 +38,8 @@ class AnalysisWorker(QThread):
                 client = LQAClient(api_key=self.api_key, base_url=self.base_url, model=self.model)
             
             for blocks, real_index in self.chunks:
+                if self.isInterruptionRequested():
+                    break
                 self.chunk_started.emit(real_index)
                 try:
                     if self.mock_api:
@@ -127,35 +129,58 @@ class SettingsWidget(QWidget):
         self.api_key_edit = QLineEdit(self.settings.value("api_key", ""))
         self.api_key_edit.setEchoMode(QLineEdit.Password)
         self.api_key_edit.setPlaceholderText("sk-...")
+        self.api_key_edit.textChanged.connect(self.check_changes)
         layout.addWidget(self.api_key_edit)
         
         # Base URL
         layout.addWidget(QLabel("Base URL:"))
         self.base_url_edit = QLineEdit(self.settings.value("base_url", "https://api.openai.com/v1"))
         self.base_url_edit.setPlaceholderText("https://api.openai.com/v1")
+        self.base_url_edit.textChanged.connect(self.check_changes)
         layout.addWidget(self.base_url_edit)
         
         # Model
         layout.addWidget(QLabel("Model:"))
-        self.model_edit = QLineEdit(self.settings.value("model", "gpt-3.5-turbo"))
-        self.model_edit.setPlaceholderText("gpt-3.5-turbo")
-        layout.addWidget(self.model_edit)
+        model_layout = QHBoxLayout()
+        self.model_combo = QComboBox()
+        self.model_combo.setEditable(True)
+        self.model_combo.setPlaceholderText("gpt-3.5-turbo")
+        current_model = self.settings.value("model", "gpt-3.5-turbo")
+        self.model_combo.addItem(current_model)
+        self.model_combo.setCurrentText(current_model)
+        self.model_combo.currentTextChanged.connect(self.check_changes)
+        model_layout.addWidget(self.model_combo, 1)
+        
+        self.fetch_models_btn = QPushButton("Fetch Models")
+        self.fetch_models_btn.setCursor(Qt.PointingHandCursor)
+        self.fetch_models_btn.clicked.connect(self.fetch_models)
+        model_layout.addWidget(self.fetch_models_btn)
+        layout.addLayout(model_layout)
         
         # Batch Size
         layout.addWidget(QLabel("Batch Size (Blocks):"))
         self.batch_size_spin = QSpinBox()
         self.batch_size_spin.setRange(1, 100)
         self.batch_size_spin.setValue(int(self.settings.value("batch_size", 10)))
+        self.batch_size_spin.valueChanged.connect(self.check_changes)
         layout.addWidget(self.batch_size_spin)
         
         # Mock API
         self.mock_api_check = QCheckBox("Enable Mock API (Testing)")
         self.mock_api_check.setChecked(self.settings.value("mock_api", False, type=bool))
+        self.mock_api_check.stateChanged.connect(self.check_changes)
         layout.addWidget(self.mock_api_check)
 
         layout.addSpacing(10)
 
+        # Test Connection Button
+        self.test_conn_btn = QPushButton("Test Connection")
+        self.test_conn_btn.setCursor(Qt.PointingHandCursor)
+        self.test_conn_btn.clicked.connect(self.test_connection)
+        layout.addWidget(self.test_conn_btn)
+
         self.save_btn = QPushButton("Save Configuration")
+        self.save_btn.setEnabled(False)
         self.save_btn.setCursor(Qt.PointingHandCursor)
         self.save_btn.setStyleSheet("""
             QPushButton {
@@ -169,6 +194,10 @@ class SettingsWidget(QWidget):
             QPushButton:hover {
                 background-color: #005999;
             }
+            QPushButton:disabled {
+                background-color: #cccccc;
+                color: #666666;
+            }
         """)
         self.save_btn.clicked.connect(self.save_settings)
         layout.addWidget(self.save_btn)
@@ -178,13 +207,91 @@ class SettingsWidget(QWidget):
         scroll.setWidget(content_widget)
         main_layout.addWidget(scroll)
         
+    def check_changes(self):
+        saved_api_key = self.settings.value("api_key", "")
+        saved_base_url = self.settings.value("base_url", "https://api.openai.com/v1")
+        saved_model = self.settings.value("model", "gpt-3.5-turbo")
+        saved_batch_size = int(self.settings.value("batch_size", 10))
+        saved_mock_api = self.settings.value("mock_api", False, type=bool)
+        
+        current_api_key = self.api_key_edit.text()
+        current_base_url = self.base_url_edit.text()
+        current_model = self.model_combo.currentText()
+        current_batch_size = self.batch_size_spin.value()
+        current_mock_api = self.mock_api_check.isChecked()
+        
+        has_changes = (
+            current_api_key != saved_api_key or
+            current_base_url != saved_base_url or
+            current_model != saved_model or
+            current_batch_size != saved_batch_size or
+            current_mock_api != saved_mock_api
+        )
+        self.save_btn.setEnabled(has_changes)
+
     def save_settings(self):
         self.settings.setValue("api_key", self.api_key_edit.text())
         self.settings.setValue("base_url", self.base_url_edit.text())
-        self.settings.setValue("model", self.model_edit.text())
+        self.settings.setValue("model", self.model_combo.currentText())
         self.settings.setValue("batch_size", self.batch_size_spin.value())
         self.settings.setValue("mock_api", self.mock_api_check.isChecked())
+        self.save_btn.setEnabled(False)
         QMessageBox.information(self, "Settings Saved", "Configuration has been saved.")
+
+    def fetch_models(self):
+        api_key = self.api_key_edit.text()
+        base_url = self.base_url_edit.text()
+        
+        if not api_key:
+            QMessageBox.warning(self, "Missing API Key", "Please enter an API Key first.")
+            return
+
+        self.fetch_models_btn.setEnabled(False)
+        self.fetch_models_btn.setText("Fetching...")
+        QApplication.processEvents()
+        
+        try:
+            client = LQAClient(api_key=api_key, base_url=base_url)
+            models = client.list_models()
+            
+            current = self.model_combo.currentText()
+            self.model_combo.clear()
+            self.model_combo.addItems(models)
+            self.model_combo.setCurrentText(current)
+            
+            QMessageBox.information(self, "Success", f"Fetched {len(models)} models.")
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to fetch models:\n{str(e)}")
+        finally:
+            self.fetch_models_btn.setEnabled(True)
+            self.fetch_models_btn.setText("Fetch Models")
+
+    def test_connection(self):
+        api_key = self.api_key_edit.text()
+        base_url = self.base_url_edit.text()
+        model = self.model_combo.currentText()
+        
+        if not api_key:
+            QMessageBox.warning(self, "Missing API Key", "Please enter an API Key first.")
+            return
+
+        self.test_conn_btn.setEnabled(False)
+        self.test_conn_btn.setText("Testing...")
+        QApplication.processEvents()
+        
+        try:
+            client = LQAClient(api_key=api_key, base_url=base_url, model=model)
+            success, message = client.test_connection()
+            
+            if success:
+                QMessageBox.information(self, "Success", message)
+            else:
+                QMessageBox.critical(self, "Connection Failed", f"Test failed:\n{message}")
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"An error occurred:\n{str(e)}")
+        finally:
+            self.test_conn_btn.setEnabled(True)
+            self.test_conn_btn.setText("Test Connection")
 
 class Sidebar(QFrame):
     action_triggered = Signal(str) # "settings", etc.
@@ -741,7 +848,7 @@ class MainWindow(QMainWindow):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         
-        # Root Layout (Horizontal: Sidebar | SidePanel | MainContent)
+        # Root Layout (Horizontal: Sidebar | Splitter)
         root_layout = QHBoxLayout(central_widget)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
@@ -751,9 +858,14 @@ class MainWindow(QMainWindow):
         self.sidebar.action_triggered.connect(self.on_sidebar_action)
         root_layout.addWidget(self.sidebar)
         
+        # Splitter for Side Panel and Main Content
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.setHandleWidth(1)
+        self.splitter.setStyleSheet("QSplitter::handle { background-color: #e0e0e0; }")
+        
         # Side Panel (Container)
         self.side_panel_container = QWidget()
-        self.side_panel_container.setFixedWidth(300)
+        self.side_panel_container.setMinimumWidth(250)
         self.side_panel_container.setStyleSheet("background-color: palette(window); border-right: 1px solid palette(mid);")
         self.side_panel_container.setVisible(False)
         
@@ -767,7 +879,7 @@ class MainWindow(QMainWindow):
         self.settings_widget = SettingsWidget()
         self.side_stack.addWidget(self.settings_widget)
         
-        root_layout.addWidget(self.side_panel_container)
+        self.splitter.addWidget(self.side_panel_container)
         
         # Main Content Area
         self.main_content = QWidget()
@@ -841,7 +953,7 @@ class MainWindow(QMainWindow):
                 background-color: #94d3a2;
             }
         """)
-        self.analyze_btn.clicked.connect(self.start_analysis)
+        self.analyze_btn.clicked.connect(self.toggle_analysis)
         control_layout.addWidget(self.analyze_btn)
         
         main_layout.addWidget(control_bar)
@@ -871,7 +983,12 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.main_scroll)
         
         main_layout.addWidget(self.stack)
-        root_layout.addWidget(self.main_content)
+        
+        self.splitter.addWidget(self.main_content)
+        self.splitter.setSizes([300, 900])
+        self.splitter.setCollapsible(0, False)
+        
+        root_layout.addWidget(self.splitter)
         
         # Status Bar
         self.status_bar = QStatusBar()
@@ -903,6 +1020,11 @@ class MainWindow(QMainWindow):
         elif action == "settings":
             self.side_panel_container.setVisible(True)
             self.side_stack.setCurrentWidget(self.settings_widget)
+            # Ensure reasonable width if it was collapsed
+            if self.side_panel_container.width() < 50:
+                current_sizes = self.splitter.sizes()
+                total = sum(current_sizes)
+                self.splitter.setSizes([300, total - 300])
 
     def setup_menu(self):
         menubar = self.menuBar()
@@ -1027,8 +1149,17 @@ class MainWindow(QMainWindow):
         # Add spacer at the bottom
         self.main_grid.setRowStretch(total, 1)
 
-    def open_settings(self):
-        self.switch_to_settings()
+    def toggle_analysis(self):
+        if hasattr(self, 'worker') and self.worker.isRunning():
+            self.stop_analysis()
+        else:
+            self.start_analysis()
+
+    def stop_analysis(self):
+        if hasattr(self, 'worker') and self.worker.isRunning():
+            self.worker.requestInterruption()
+            self.analyze_btn.setEnabled(False)
+            self.status_bar.showMessage("Stopping analysis...")
 
     def start_analysis(self):
         settings = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "PolishedLQA", "Config")
@@ -1047,7 +1178,21 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Missing Content", "Please load files to align first.")
             return
             
-        self.analyze_btn.setEnabled(False)
+        self.analyze_btn.setText("Stop Analysis")
+        self.analyze_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #dc3545;
+                color: white;
+                border: none;
+                padding: 6px 16px;
+                border-radius: 3px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #c82333;
+            }
+        """)
+        
         self.progress_bar.setVisible(True)
         self.progress_bar.setRange(0, 0) 
         self.status_bar.showMessage("Preparing analysis...")
@@ -1122,11 +1267,45 @@ class MainWindow(QMainWindow):
 
     def on_analysis_finished(self):
         self.analyze_btn.setEnabled(True)
+        self.analyze_btn.setText("Run Analysis")
+        self.analyze_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #28a745;
+                color: white;
+                border: none;
+                padding: 6px 16px;
+                border-radius: 3px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #218838;
+            }
+            QPushButton:disabled {
+                background-color: #94d3a2;
+            }
+        """)
         self.progress_bar.setVisible(False)
         self.status_bar.showMessage("Analysis Complete", 5000)
 
     def on_analysis_error(self, error_msg):
         self.analyze_btn.setEnabled(True)
+        self.analyze_btn.setText("Run Analysis")
+        self.analyze_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #28a745;
+                color: white;
+                border: none;
+                padding: 6px 16px;
+                border-radius: 3px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #218838;
+            }
+            QPushButton:disabled {
+                background-color: #94d3a2;
+            }
+        """)
         self.progress_bar.setVisible(False)
         self.status_bar.showMessage("Analysis Failed", 5000)
         QMessageBox.critical(self, "Analysis Error", error_msg)
@@ -1167,7 +1346,7 @@ class MainWindow(QMainWindow):
             
         capsule.set_loading()
         
-        settings = QSettings("PolishedLQA", "Config")
+        settings = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "PolishedLQA", "Config")
         api_key = settings.value("api_key")
         base_url = settings.value("base_url")
         model = settings.value("model")
