@@ -8,18 +8,22 @@ class LQAClient:
         self.client = OpenAI(api_key=api_key, base_url=base_url)
         self.model = model
 
-    def analyze_translation(self, source_text: str, target_text: str) -> dict:
+    def analyze_translation(self, source_text: str, target_text: str, context: str = "") -> dict:
         """
         Sends the source and target text to the LLM for LQA analysis.
         Returns a dictionary containing the analysis results.
         """
         user_message = f"Source:\n{source_text}\n\nTarget:\n{target_text}"
+        
+        system_prompt = SYSTEM_PROMPT
+        if context:
+            system_prompt += f"\n\nAdditional Context/Background Information:\n{context}"
 
         try:
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_message}
                 ],
                 temperature=0.2, # Low temperature for consistent analysis

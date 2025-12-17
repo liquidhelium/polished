@@ -69,3 +69,19 @@ def load_file_content(file_path: str) -> List[Dict]:
         return parse_srt(file_path)
     else:
         return load_text_file(file_path)
+
+def save_subtitles_to_file(subtitles: List[Dict], file_path: str):
+    """Saves subtitles to a file. If .srt, formats as SRT. Else plain text."""
+    if file_path.lower().endswith('.srt'):
+        with open(file_path, 'w', encoding='utf-8') as f:
+            for i, sub in enumerate(subtitles):
+                # Use original index if available, else i+1
+                idx = sub.get('index', i + 1)
+                start = sub.get('start', '00:00:00,000')
+                end = sub.get('end', '00:00:00,000')
+                text = sub.get('text', '')
+                f.write(f"{idx}\n{start} --> {end}\n{text}\n\n")
+    else:
+        with open(file_path, 'w', encoding='utf-8') as f:
+            for sub in subtitles:
+                f.write(f"{sub.get('text', '')}\n")
