@@ -1,4 +1,5 @@
 /testdata/
 .venv
 __pycache__/
+dist_nuitka/
 uv.lock
